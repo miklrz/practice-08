@@ -1,0 +1,165 @@
+name: prksp-practice08
+
+x-java: &java
+  restart: on-failure
+  environment: &java-env
+    JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=65 -XX:ActiveProcessorCount=2
+  mem_limit: 480m
+  healthcheck: &java-health
+    test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:$${PORT:-8080}/actuator/health']
+    interval: 3s
+    timeout: 3s
+    retries: 45
+
+x-postgres: &postgres
+  image: postgres:16-alpine
+  healthcheck:
+    test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+    interval: 3s
+    timeout: 3s
+    retries: 30
+  environment: &postgres-env
+    POSTGRES_USER: practice8
+    POSTGRES_PASSWORD: ${DB_PASSWORD:-practice8-local}
+
+services:
+  suppliers-db:
+    <<: *postgres
+    environment: {<<: *postgres-env, POSTGRES_DB: suppliers}
+    volumes:
+      - suppliers-data:/var/lib/postgresql/data
+      - ./db/suppliers.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+  orders-db:
+    <<: *postgres
+    environment: {<<: *postgres-env, POSTGRES_DB: orders}
+    volumes:
+      - orders-data:/var/lib/postgresql/data
+      - ./db/orders.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+  deliveries-db:
+    <<: *postgres
+    environment: {<<: *postgres-env, POSTGRES_DB: deliveries}
+    volumes:
+      - deliveries-data:/var/lib/postgresql/data
+      - ./db/deliveries.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+
+  rabbitmq:
+    image: rabbitmq:4.0-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: practice8
+      RABBITMQ_DEFAULT_PASS: ${RABBIT_PASSWORD:-practice8-local}
+      RABBITMQ_NODENAME: rabbit@practice8
+      RABBITMQ_ERLANG_COOKIE: practice8-local-single-node
+    hostname: practice8
+    ports:
+      - '127.0.0.1:${RABBIT_UI_PORT:-15688}:15672'
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, check_port_connectivity]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+
+  config-server:
+    <<: *java
+    image: practice8/config-server:local
+    build: {context: ., target: config-app, args: {SERVICE: config-server}}
+    environment: {<<: *java-env, PORT: 8888}
+  discovery-server:
+    <<: *java
+    image: practice8/discovery-server:local
+    build: {context: ., target: app, args: {SERVICE: discovery-server}}
+    environment: {<<: *java-env, PORT: 8761}
+
+  supplier-service:
+    <<: *java
+    image: practice8/supplier-service:local
+    build: {context: ., target: app, args: {SERVICE: supplier-service}}
+    environment: {<<: *java-env, DB_PASSWORD: '${DB_PASSWORD:-practice8-local}'}
+    depends_on:
+      config-server: {condition: service_healthy}
+      discovery-server: {condition: service_healthy}
+      suppliers-db: {condition: service_healthy}
+
+  order-service:
+    <<: *java
+    image: practice8/order-service:local
+    build: {context: ., target: app, args: {SERVICE: order-service}}
+    environment:
+      <<: *java-env
+      DB_PASSWORD: ${DB_PASSWORD:-practice8-local}
+      RABBIT_PASSWORD: ${RABBIT_PASSWORD:-practice8-local}
+    depends_on:
+      config-server: {condition: service_healthy}
+      discovery-server: {condition: service_healthy}
+      orders-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  delivery-service:
+    <<: *java
+    image: practice8/delivery-service:local
+    build: {context: ., target: app, args: {SERVICE: delivery-service}}
+    environment:
+      <<: *java-env
+      DB_PASSWORD: ${DB_PASSWORD:-practice8-local}
+      RABBIT_PASSWORD: ${RABBIT_PASSWORD:-practice8-local}
+    depends_on:
+      config-server: {condition: service_healthy}
+      discovery-server: {condition: service_healthy}
+      deliveries-db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+      order-service: {condition: service_started}
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.7
+    command: [start-dev, --import-realm]
+    environment:
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HOSTNAME: ${PUBLIC_URL:-http://localhost:8188}/auth
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: 'true'
+      KC_HTTP_MANAGEMENT_RELATIVE_PATH: /
+      JAVA_OPTS_KC_HEAP: '-Xms128m -Xmx384m'
+    volumes:
+      - ./infra/keycloak:/opt/keycloak/data/import:ro
+    healthcheck:
+      test: [CMD-SHELL, 'bash -ec ''exec 3<>/dev/tcp/127.0.0.1/9000; printf "GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3; grep -m1 "200 OK" <&3''']
+      interval: 5s
+      timeout: 4s
+      retries: 35
+
+  api-gateway:
+    <<: *java
+    image: practice8/api-gateway:local
+    build: {context: ., target: app, args: {SERVICE: api-gateway}}
+    environment: {<<: *java-env, OIDC_ISSUER: '${PUBLIC_URL:-http://localhost:8188}/auth/realms/practice8'}
+    depends_on:
+      config-server: {condition: service_healthy}
+      discovery-server: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+
+  traefik:
+    image: traefik:v3.6.1
+    command:
+      - --entrypoints.web.address=:80
+      - --providers.file.filename=/etc/traefik/routes.yml
+      - --ping=true
+      - --accesslog=true
+    ports:
+      - '127.0.0.1:${HTTP_PORT:-8188}:80'
+    volumes:
+      - ./infra/traefik/routes.yml:/etc/traefik/routes.yml:ro
+    depends_on:
+      api-gateway: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, traefik, healthcheck, --ping]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  suppliers-data:
+  orders-data:
+  deliveries-data:
+  rabbit-data:

@@ -1,0 +1,21 @@
+http:
+  routers:
+    oauth:
+      rule: PathPrefix(`/auth/`)
+      service: keycloak
+    api:
+      rule: PathPrefix(`/api/`) || Path(`/actuator/health`)
+      service: gateway
+  services:
+    keycloak:
+      loadBalancer:
+        servers:
+          - url: http://keycloak:8080
+    gateway:
+      loadBalancer:
+        servers:
+          - url: http://api-gateway:8080
+        healthCheck:
+          path: /actuator/health
+          interval: 3s
+          timeout: 2s

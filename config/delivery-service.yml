@@ -1,0 +1,19 @@
+spring:
+  r2dbc:
+    url: ${DB_URL:r2dbc:postgresql://deliveries-db:5432/deliveries}
+    username: ${DB_USER:practice8}
+    password: ${DB_PASSWORD:practice8-local}
+  rabbitmq:
+    host: ${RABBIT_HOST:rabbitmq}
+    port: ${RABBIT_PORT:5672}
+    username: ${RABBIT_USER:practice8}
+    password: ${RABBIT_PASSWORD:practice8-local}
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 8
+        default-requeue-rejected: false
+        missing-queues-fatal: false
+delivery:
+  events:
+    poll-interval: 250ms

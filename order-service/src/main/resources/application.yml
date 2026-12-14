@@ -1,0 +1,7 @@
+spring:
+  application:
+    name: order-service
+  config:
+    import: configserver:${CONFIG_URL:http://config-server:8888}
+server:
+  port: ${PORT:8080}

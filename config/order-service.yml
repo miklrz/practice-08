@@ -1,0 +1,31 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://orders-db:5432/orders}
+    username: ${DB_USER:practice8}
+    password: ${DB_PASSWORD:practice8-local}
+  rabbitmq:
+    host: ${RABBIT_HOST:rabbitmq}
+    port: ${RABBIT_PORT:5672}
+    username: ${RABBIT_USER:practice8}
+    password: ${RABBIT_PASSWORD:practice8-local}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    connection-timeout: 2s
+    template:
+      mandatory: true
+  cloud:
+    loadbalancer:
+      retry:
+        enabled: false
+      cache:
+        enabled: false
+    openfeign:
+      client:
+        config:
+          delivery-service:
+            connectTimeout: 500
+            readTimeout: 1500
+management:
+  health:
+    rabbit:
+      enabled: false

@@ -1,0 +1,33 @@
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER:http://localhost:8188/auth/realms/practice8}
+          jwk-set-uri: ${OIDC_JWKS:http://keycloak:8080/auth/realms/practice8/protocol/openid-connect/certs}
+          audiences: practice8-api
+  cloud:
+    loadbalancer:
+      cache:
+        enabled: false
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 1000
+          routes:
+            - id: orders
+              uri: lb://order-service
+              predicates:
+                - Path=/api/orders,/api/orders/**
+            - id: deliveries
+              uri: lb://delivery-service
+              predicates:
+                - Path=/api/deliveries,/api/deliveries/**
+            - id: suppliers
+              uri: lb://supplier-service
+              predicates:
+                - Path=/api/suppliers,/api/suppliers/**
+eureka:
+  client:
+    register-with-eureka: false

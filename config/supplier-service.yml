@@ -1,0 +1,5 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://suppliers-db:5432/suppliers}
+    username: ${DB_USER:practice8}
+    password: ${DB_PASSWORD:practice8-local}
